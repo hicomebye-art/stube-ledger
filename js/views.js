@@ -179,8 +179,10 @@ function statusTag(o) {
 }
 
 function occTags(o) {
-  return [o.src === 'rec' || o.recId ? tag('고정') : '', o.pay && o.pay !== 'direct' ? tag(PAY[o.pay], 'blue') : '', o.personal ? tag('개인', 'amber') : '', o.src === 'vat' ? tag('세금', 'blue') : ''].join('');
+  return [o.src === 'rec' || o.recId ? tag('고정') : '', o.pay && o.pay !== 'direct' ? tag(PAY[o.pay], 'blue') : '', o.personal ? tag('개인', 'amber') : '', o.src === 'vat' ? tag('세금', 'blue') : '', o.hold && !o.done ? tag(o.kind === 'in' ? '배분 보류' : '송금 보류', 'red') : ''].join('');
 }
+// 예정 항목에 적어 둔 메모·보류 사유
+const occNote = o => `${o.hold && !o.done ? `<div class="hint red">보류 사유: ${esc(o.hold)}</div>` : ''}${o.memo ? `<div class="hint">${esc(o.memo)}</div>` : ''}`;
 
 function dpRow(M, o, compact) {
   const canCheck = o.src !== 'vat' && o.src !== 'inv' && o.src !== 'cost' && o.src !== 'pay';
@@ -189,8 +191,9 @@ function dpRow(M, o, compact) {
   const when = o.noDate ? (o.wdate ? `계산서 ${fmtMD(o.wdate)}` : '날짜 없음') : fmtMD(o.date);
   const st = statusTag(o);
   const a = o.done ? o.amount : left(o);
-  if (compact) return `<label class="mrow ${o.done ? 'done' : ''}">${ck}<span class="d">${when}</span><span class="t">${esc(o.title)} ${occTags(o)}${st ? `<br>${st}` : ''}</span><span class="num ${o.kind}">${o.kind === 'in' ? '+' : '-'}${won(a)}</span></label>`;
-  return `<tr class="${o.done ? 'done' : ''}"><td class="ck">${ck}</td><td class="nowrap">${when}</td><td>${esc(o.title)} ${occTags(o)} ${st}</td><td>${o.acct ? esc(acctName(M, o.acct)) : '<span class="muted">-</span>'}</td><td class="r">${amt(a, o.kind)}${o.partial ? `<div class="muted s">전체 ${won(o.amount)}</div>` : ''}</td></tr>`;
+  const note = occNote(o);
+  if (compact) return `<label class="mrow ${o.done ? 'done' : ''}">${ck}<span class="d">${when}</span><span class="t">${esc(o.title)} ${occTags(o)}${st ? `<br>${st}` : ''}${note}</span><span class="num ${o.kind}">${o.kind === 'in' ? '+' : '-'}${won(a)}</span></label>`;
+  return `<tr class="${o.done ? 'done' : ''}"><td class="ck">${ck}</td><td class="nowrap">${when}</td><td>${esc(o.title)} ${occTags(o)} ${st}${note}</td><td>${o.acct ? esc(acctName(M, o.acct)) : '<span class="muted">-</span>'}</td><td class="r">${amt(a, o.kind)}${o.partial ? `<div class="muted s">전체 ${won(o.amount)}</div>` : ''}</td></tr>`;
 }
 
 function dpBlock(M, title, list, sum, opts = {}) {
@@ -331,7 +334,7 @@ function occTable(M, list, full) {
     return `<tr class="${o.done ? 'done' : ''}">
       <td class="ck">${o.src === 'vat' ? '' : `<input type="checkbox" data-chg="occDone" data-key="${esc(o.key)}" ${o.done ? 'checked' : ''} ${o.doneBy === 'bank' || o.doneBy === 'invoice' ? 'disabled' : ''} aria-label="완료">`}</td>
       <td>${o.noDate ? '<span class="muted">미정</span>' : fmtMD(o.date)}</td>
-      <td>${esc(o.title)} ${tags}${hint && !o.chk ? `<div class="hint">통장에 같은 금액 ${o.kind === 'in' ? '입금' : '출금'} 있음 (${fmtMD(hint.date)} ${esc(acctName(M, hint.acct))}) → 맞으면 완료 체크</div>` : ''}</td>
+      <td>${esc(o.title)} ${tags}${occNote(o)}${hint && !o.chk ? `<div class="hint">통장에 같은 금액 ${o.kind === 'in' ? '입금' : '출금'} 있음 (${fmtMD(hint.date)} ${esc(acctName(M, hint.acct))}) → 맞으면 완료 체크</div>` : ''}</td>
       <td>${o.acct ? esc(acctName(M, o.acct)) : '<span class="muted">-</span>'}</td>
       <td class="r">${o.kind === 'in' ? amt(o.done ? o.amount : left(o), 'in') : ''}</td>
       <td class="r">${o.kind === 'out' ? amt(o.done ? o.amount : left(o), 'out') : ''}</td>
@@ -612,11 +615,14 @@ VIEWS.plan = M => {
   <section class="card"><h2>예정 목록</h2>${occTable(M, all, true)}</section>
   ${openInv.length ? `<section class="card"><h2>미수금·미지급 → 계획에 넣기</h2><div class="hint">세금계산서는 있는데 아직 돈이 오가지 않은 건입니다. 예상 날짜를 정해 계획에 넣으면 잔액 예측에 들어갑니다.</div>
     <table class="tbl"><thead><tr><th>구분</th><th>작성일</th><th>거래처</th><th>비고</th><th class="r">금액</th><th>예상 날짜</th><th></th></tr></thead><tbody>
-    ${openInv.slice(0, 60).map(i => { const d = addDays(i.wdate, 30) < today ? addDays(today, 7) : addDays(i.wdate, 30); return `<tr><td>${i.kind === 'sales' ? tag('미수', 'green') : tag('미지급', 'red')}</td><td>${fmtMD(i.wdate)}</td><td>${esc(i.name)}</td><td class="wrap muted">${esc(i.note || i.item)}</td><td class="r">${won(M.inv.st[i.id].remain)}${M.inv.st[i.id].state === 'partial' ? `<div class="muted s">일부 ${won(M.inv.st[i.id].paid)} 받음·보냄</div>` : ''}</td><td><input type="date" id="ivd-${esc(i.id)}" value="${d}"></td><td><button class="sm" data-act="invPlan" data-id="${esc(i.id)}">계획에 넣기</button></td></tr>`; }).join('')}
+    ${openInv.slice(0, 60).map(i => { const d = addDays(i.wdate, 30) < today ? addDays(today, 7) : addDays(i.wdate, 30); return `<tr><td>${i.kind === 'sales' ? tag('미수', 'green') : tag('미지급', 'red')}${holdTag(i, M.inv.st[i.id])}</td><td>${fmtMD(i.wdate)}</td><td>${esc(i.name)}</td><td class="wrap muted">${esc(i.note || i.item)}${invNotes(i)}</td><td class="r">${won(M.inv.st[i.id].remain)}${M.inv.st[i.id].state === 'partial' ? `<div class="muted s">일부 ${won(M.inv.st[i.id].paid)} 받음·보냄</div>` : ''}</td><td><input type="date" id="ivd-${esc(i.id)}" value="${d}"></td><td><button class="sm" data-act="invPlan" data-id="${esc(i.id)}">계획에 넣기</button></td></tr>`; }).join('')}
     </tbody></table></section>` : ''}`;
 };
 
 // ───────── 세금계산서 ─────────
+// 보류 사유(hold)·근거 메모(memo): 장부에 적어 둔 설명을 계산서 옆에 보여줌
+const invNotes = i => `${i.hold ? `<div class="hint red">보류 사유: ${esc(i.hold)}</div>` : ''}${i.memo ? `<div class="hint">${esc(i.memo)}</div>` : ''}`;
+const holdTag = (i, st) => (i.hold && st && st.remain > 0 ? ' ' + tag(i.kind === 'sales' ? '배분 보류' : '송금 보류', 'red') : '');
 VIEWS.invoices = M => {
   const s = S();
   const periods = vatPeriods(s, M);
@@ -665,7 +671,7 @@ VIEWS.invoices = M => {
     <div class="hint">홈택스 전자세금계산서만으로 계산한 값입니다. 카드 매입 공제, 가산세 등은 빠져 있어 실제 신고액과 다를 수 있습니다.</div></section>` : ''}
   <div class="sumbar">${list.length}장 · 공급가액 ${won(sum('supply'))} · 세액 ${won(sum('tax'))} · 합계 <b>${won(sum('total'))}</b></div>
   <table class="tbl"><thead><tr><th>작성일</th><th>거래처</th><th>품목·비고</th><th class="r">공급가액</th><th class="r">세액</th><th class="r">합계</th><th>상태</th><th></th></tr></thead><tbody>
-  ${list.map(i => `<tr><td class="nowrap">${fmtMD(i.wdate)}</td><td>${esc(i.name)}</td><td class="wrap muted">${esc([i.item, i.note].filter(Boolean).join(' / '))}</td><td class="r">${won(i.supply)}</td><td class="r">${won(i.tax)}</td><td class="r">${won(i.total)}</td><td>${status(i)}</td><td class="act">${act(i)}${i.kind === 'purchase' && M.inv.st[i.id].state !== 'corr' ? (costUsing(M, { invoiceId: i.id }) ? tag('원가', 'green') : `<button class="sm ghost" data-act="invCost" data-id="${esc(i.id)}" title="작업 원가로 등록">원가</button>`) : ''}</td></tr>`).join('')}
+  ${list.map(i => `<tr><td class="nowrap">${fmtMD(i.wdate)}</td><td>${esc(i.name)}</td><td class="wrap muted">${esc([i.item, i.note].filter(Boolean).join(' / '))}${invNotes(i)}</td><td class="r">${won(i.supply)}</td><td class="r">${won(i.tax)}</td><td class="r">${won(i.total)}</td><td>${status(i)}${holdTag(i, M.inv.st[i.id])}</td><td class="act">${act(i)}${i.kind === 'purchase' && M.inv.st[i.id].state !== 'corr' ? (costUsing(M, { invoiceId: i.id }) ? tag('원가', 'green') : `<button class="sm ghost" data-act="invCost" data-id="${esc(i.id)}" title="작업 원가로 등록">원가</button>`) : ''}</td></tr>`).join('')}
   </tbody></table>`;
 };
 

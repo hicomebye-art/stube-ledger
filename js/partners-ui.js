@@ -61,11 +61,11 @@ export function partnerDetail(M, p) {
     <h3>계좌</h3>${acctBox(v, p)}
     <h3>매입 계산서 ${invs.length}건</h3>
     ${invs.length ? `<table class="tbl"><thead><tr><th></th><th>작성일</th><th>품목·비고</th><th class="r">합계</th><th class="r">지급</th><th class="r">잔액</th><th>상태</th><th class="r">이번 지급액</th></tr></thead><tbody>
-    ${invs.map(i => { const s = M.inv.st[i.id]; const can = s.remain > 0; const on = can && pv.pick[i.id] != null; return `<tr class="${on ? 'on' : ''}">
+    ${invs.map(i => { const s = M.inv.st[i.id]; const can = s.remain > 0 && !i.hold; const on = can && pv.pick[i.id] != null; return `<tr class="${on ? 'on' : ''}">
       <td>${can ? `<input type="checkbox" data-chg="pvPick" data-id="${esc(i.id)}" ${on ? 'checked' : ''} aria-label="지급할 계산서 고르기">` : ''}</td>
-      <td class="nowrap">${fmtMD(i.wdate)}</td><td class="wrap muted">${esc([i.item, i.note].filter(Boolean).join(' / '))}</td>
+      <td class="nowrap">${fmtMD(i.wdate)}</td><td class="wrap muted">${esc([i.item, i.note].filter(Boolean).join(' / '))}${i.hold ? `<div class="hint red">보류 사유: ${esc(i.hold)}</div>` : ''}${i.memo ? `<div class="hint">${esc(i.memo)}</div>` : ''}</td>
       <td class="r">${won(s.eff)}</td><td class="r">${s.paid ? won(s.paid) : ''}</td><td class="r">${s.remain ? `<b class="red">${won(s.remain)}</b>` : '0'}</td>
-      <td>${payStatus(i, s)}</td>
+      <td>${payStatus(i, s)}${i.hold && s.remain > 0 ? ' ' + tag('송금 보류', 'red') : ''}</td>
       <td class="r">${on ? `<input type="text" id="pv-amt-${esc(i.id)}" class="w8 r" inputmode="numeric" value="${esc(pv.pick[i.id])}" data-inp="pvAmt" data-id="${esc(i.id)}">` : ''}</td></tr>`; }).join('')}
     </tbody></table>` : '<div class="muted">이 거래처의 매입 계산서가 없습니다.</div>'}
     ${picked.length ? `<div class="payform">

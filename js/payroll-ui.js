@@ -25,11 +25,11 @@ function closedBlock(dateOrYm) {
 
 // ───── 화면: 급여 ─────
 export function payView(M) {
-  const tabs = [['m16', '16일 급여'], ['weekly', '주급'], ['emps', '직원 관리'], ['xfer', '이체 확인표']];
-  const body = pui.tab === 'weekly' ? weeklyTab(M) : pui.tab === 'emps' ? empsTab() : pui.tab === 'xfer' ? xferTab(M) : m16Tab(M);
+  const tabs = [['m16', '16일 급여'], ['weekly', '주급'], ['alba', '아르바이트 정리'], ['emps', '직원 관리'], ['xfer', '이체 확인표']];
+  const body = pui.tab === 'weekly' ? weeklyTab(M) : pui.tab === 'alba' ? albaTab(M) : pui.tab === 'emps' ? empsTab() : pui.tab === 'xfer' ? xferTab(M) : m16Tab(M);
   return `<h1>급여</h1>
     <div class="filters">${tabs.map(([k, l]) => `<button class="${pui.tab === k ? 'primary' : ''}" data-act="pyTab" data-k="${k}">${l}</button>`).join('')}
-      ${pui.tab !== 'emps' ? `<label class="inl">지급 월 <input type="month" value="${pui.ym}" data-chg="pyYm"></label>` : ''}
+      ${pui.tab !== 'emps' && pui.tab !== 'alba' ? `<label class="inl">지급 월 <input type="month" value="${pui.ym}" data-chg="pyYm"></label>` : ''}
       ${closeOf(pui.ym) && pui.tab !== 'emps' ? tag(`${fmtYM(pui.ym)} 월 마감됨 — 수정 불가`, 'red') : ''}</div>
     ${body}
     ${pui.sel ? runDetail(M, pui.sel) : ''}`;
@@ -240,6 +240,66 @@ function weeklyTab(M) {
     return `<section class="card"><div class="row-h"><h2>주급 · ${esc(e.name)}</h2><span class="muted">지급일은 그 주 토요일 또는 일요일 중 매주 선택 (월요일 없음)</span></div>
       <table class="tbl"><thead><tr><th>주 (월~일)</th><th>지급일</th><th class="r">출근</th><th class="r">실지급</th><th>급여</th><th>지급 상태</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>`;
   }).join('');
+}
+
+// ───── 아르바이트 정리: 출근일(근무한 날)과 실제 지급(이체한 날)을 따로, 세무사 전달 상태 ─────
+const TAX_SENT = { sent: ['세무사 전달함', 'green'], need: ['세무사 추가 전달 필요', 'red'] };
+export function albaSummary(M) {
+  const out = [];
+  for (const e of employees().filter(x => x.kind === 'weekly' || x.kind === 'monthlyDaily')) {
+    const runs = live('payruns').filter(r => r.empId === e.id).sort((a, b) => ((a.payDate || '9') < (b.payDate || '9') ? -1 : (a.payDate || '9') > (b.payDate || '9') ? 1 : 0));
+    // 출근일: 모든 급여 건(확정·작성 중)의 출근 기록을 날짜별로 한 번씩
+    const days = new Map();
+    for (const r of runs) for (const d of r.days || []) if (d.on !== false) days.set(d.date, { ...d, amount: Number.isSafeInteger(d.amount) ? d.amount : dayAmount(e, d) });
+    const dl = [...days.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+    const pays = runs.filter(r => r.status === 'confirmed' && r.net > 0).map(r => ({ r, ps: payState(M, r, e) }));
+    const paid = pays.filter(x => x.ps.k === 'bank' || x.ps.k === 'user');
+    const byYm = {};
+    const at = ym => (byYm[ym] ||= { days: 0, dayGross: 0, net: 0, n: 0 });
+    for (const d of dl) { const m = at(ymOf(d.date)); m.days++; m.dayGross += d.amount || 0; }
+    for (const x of paid) { const m = at(ymOf(x.r.payDate)); m.net += x.r.net; m.n++; }
+    out.push({
+      e, runs, pays, paid, days: dl, byYm,
+      first: dl[0]?.date || '', dayGross: dl.reduce((s, d) => s + (d.amount || 0), 0),
+      net: paid.reduce((s, x) => s + x.r.net, 0), bankN: paid.filter(x => x.ps.k === 'bank').length, userN: paid.filter(x => x.ps.k === 'user').length,
+      sentN: paid.filter(x => x.r.taxSent?.status === 'sent').length, needN: paid.filter(x => x.r.taxSent?.status === 'need').length,
+    });
+  }
+  return out;
+}
+function albaTab(M) {
+  const all = albaSummary(M);
+  if (!all.length) return '<section class="card"><div class="muted">직원 관리에서 주급·월 정산(출근 기록 × 일당) 직원을 등록하세요.</div></section>';
+  const tot = all.reduce((s, a) => ({ n: s.n + a.paid.length, net: s.net + a.net, bank: s.bank + a.bankN, user: s.user + a.userN, sent: s.sent + a.sentN, need: s.need + a.needN }), { n: 0, net: 0, bank: 0, user: 0, sent: 0, need: 0 });
+  const head = `<section class="card"><div class="row-h"><h2>아르바이트 지급 합계</h2></div>
+    <div class="grid5">
+      <div class="mc"><div class="l">실제 지급</div><div class="v">${tot.n}건</div></div>
+      <div class="mc"><div class="l">지급 총액 (실이체)</div><div class="v">${won(tot.net)}</div></div>
+      <div class="mc"><div class="l">은행 거래 대조</div><div class="v">${tot.bank}건</div><div class="s">대표 확인 (은행 대조 전) ${tot.user}건</div></div>
+      <div class="mc"><div class="l">세무사 전달</div><div class="v">${tot.sent}건</div><div class="s">${tot.need ? `<span class="red">추가 전달 필요 ${tot.need}건</span>` : '추가 전달 필요 없음'}</div></div>
+    </div>
+    <div class="hint">출근일은 근무한 날 기준, 지급은 실제 이체한 날 기준입니다. 급여 건마다 은행 거래(예금주 이름)와 맞으면 "은행 거래 대조 완료"가 됩니다. 송금하지 않습니다.</div></section>`;
+  const blocks = all.map(a => {
+    const ymRows = Object.keys(a.byYm).sort().map(ym => { const m = a.byYm[ym]; return `<tr><td>${fmtYM(ym)}</td><td class="r">${m.days ? m.days + '일' : '-'}</td><td class="r">${m.dayGross ? won(m.dayGross) : '-'}</td><td class="r">${m.n ? m.n + '건' : '-'}</td><td class="r">${m.net ? won(m.net) : '-'}</td></tr>`; }).join('');
+    const payRows = a.pays.map(({ r, ps }) => {
+      const n = (r.days || []).filter(d => d.on !== false).length;
+      const tsent = r.taxSent?.status ? tag(TAX_SENT[r.taxSent.status][0], TAX_SENT[r.taxSent.status][1]) : tag('전달 여부 미기록', 'gray');
+      const paidUser = (r.paid || []).find(p => p.note);
+      return `<tr><td class="nowrap">${mdw(r.payDate)}</td><td class="nowrap">${r.period ? `${fmtMD(r.period.from)}~${fmtMD(r.period.to)}` : '-'}</td><td class="r">${n ? n + '일' : '-'}</td>
+        <td class="r">${r.gross != null ? won(r.gross) : '-'}</td><td class="r">${r.deduction != null ? won(r.deduction) : '-'}</td><td class="r"><b>${won(r.net)}</b></td>
+        <td>${tag(ps.label, { bank: 'green', user: 'blue', part: 'amber', unpaid: 'red', unverified: 'gray', due: '' }[ps.k] || '')}${ps.k === 'bank' && ps.txs?.[0] ? `<div class="muted s">${fmtMD(ps.txs[0].date)} ${esc(ps.txs[0].desc)}</div>` : ''}${paidUser ? `<div class="muted s">${esc(paidUser.note)}</div>` : ''}</td>
+        <td>${tsent}${r.taxSent?.note ? `<div class="muted s">${esc(r.taxSent.note)}</div>` : ''}</td>
+        <td class="act"><button class="sm ghost" data-act="pyTaxSent" data-id="${r.id}" data-v="${r.taxSent?.status === 'sent' ? 'need' : 'sent'}">${r.taxSent?.status === 'sent' ? '전달 필요로' : '전달함으로'}</button><button class="sm ghost" data-act="pySel" data-id="${r.id}">자세히</button></td></tr>
+        ${r.note ? `<tr><td></td><td colspan="8" class="hint">${esc(r.note)}</td></tr>` : ''}`;
+    }).join('');
+    const unpaidDays = a.days.filter(d => !a.paid.some(x => (x.r.days || []).some(y => y.date === d.date && y.on !== false)));
+    return `<section class="card"><div class="row-h"><h2>${esc(a.e.name)} · ${esc(EMP_KIND[a.e.kind])}</h2><span class="muted">첫 출근 ${a.first ? fmtMD(a.first) : '-'}</span></div>
+      <div class="sumbar">출근 <b>${a.days.length}일</b> (반일 포함) · 일당 합계 ${won(a.dayGross)}원 (공제 전) · 실제 지급 <b>${a.paid.length}회 ${won(a.net)}원</b> (은행 대조 ${a.bankN} · 대표 확인 ${a.userN})${unpaidDays.length ? ` · 아직 지급 안 한 출근 ${unpaidDays.length}일 ${won(unpaidDays.reduce((s, d) => s + (d.amount || 0), 0))}원 (공제 전)` : ''}</div>
+      ${a.e.taxNote ? `<div class="note">세무 확인: ${esc(a.e.taxNote)}</div>` : ''}
+      <table class="tbl"><thead><tr><th>월</th><th class="r">출근일 (근무월)</th><th class="r">일당 합계 (근무월)</th><th class="r">지급 (지급월)</th><th class="r">실이체 (지급월)</th></tr></thead><tbody>${ymRows}</tbody></table>
+      <table class="tbl"><thead><tr><th>지급일</th><th>근무 기간</th><th class="r">출근</th><th class="r">공제 전</th><th class="r">공제</th><th class="r">실지급</th><th>지급 상태</th><th>세무사 전달</th><th></th></tr></thead><tbody>${payRows || '<tr><td colspan="9" class="muted">확정된 지급이 없습니다.</td></tr>'}</tbody></table></section>`;
+  }).join('');
+  return head + blocks;
 }
 
 function empsTab() {
@@ -485,6 +545,12 @@ export function extendPayUI({ ACT, CHG }) {
   Object.assign(ACT, {
     pyTab: el => { pui.tab = el.dataset.k; pui.sel = ''; render(); },
     pySel: el => { pui.sel = el.dataset.id; render(); },
+    pyTaxSent: el => {
+      const r = runOf(el.dataset.id); if (!r) return;
+      const v = el.dataset.v === 'sent' ? 'sent' : 'need';
+      patch('payruns', r.id, { taxSent: { ...(r.taxSent || {}), status: v, at: nowTs(), by: deviceName() } });
+      commit('pay'); toast(v === 'sent' ? '세무사에 전달한 것으로 표시했습니다' : '세무사 추가 전달 필요로 표시했습니다');
+    },
     pyEmpAdd: () => {
       const name = prompt('직원 이름'); if (!name || !name.trim()) return;
       const k = prompt('계산 기준: 1 = 임금대장(월급, 16일)  2 = 출근 × 일당 (월 정산, 16일)  3 = 출근 × 일당 (주급)', '1');

@@ -433,6 +433,7 @@ export function occurrences(S, M, from, to) {
       conf: kind === 'in' ? (p.conf || r?.conf || (p.recId ? 'confirmed' : 'expected')) : '',
       bankName: p.bankName ?? r?.bankName ?? '',
       done: !!p.done, doneBy: p.done ? (p.doneBy || 'user') : '', noDate: !p.date, overdue: false,
+      memo: p.memo || '', hold: p.hold || (p.invoiceId && M.inv.byId[p.invoiceId]?.hold) || '',
     };
     if (!o.done && p.invoiceId && M.inv.st[p.invoiceId]?.state === 'paid') { o.done = true; o.doneBy = 'invoice'; }
     // 세무자료(원천세 납부서)에서 넣은 계획: 그 세금의 납부가 확인되면 완료
@@ -546,7 +547,7 @@ export function dayPlan(S, M, from, to, opts = {}) {
   for (const i of M.inv.list) {
     const s = M.inv.st[i.id];
     if (!s.remain || planned.has(i.id)) continue;
-    const o = { key: 'inv:' + i.id, src: 'inv', invoiceId: i.id, date: '', wdate: i.wdate, kind: i.kind === 'sales' ? 'in' : 'out', amount: s.eff, remain: s.remain, paid: s.paid, partial: s.state === 'partial' ? 'invoice' : '', title: i.name + (i.note ? ' · ' + i.note : ''), noDate: true, done: false };
+    const o = { key: 'inv:' + i.id, src: 'inv', invoiceId: i.id, date: '', wdate: i.wdate, kind: i.kind === 'sales' ? 'in' : 'out', amount: s.eff, remain: s.remain, paid: s.paid, partial: s.state === 'partial' ? 'invoice' : '', title: i.name + (i.note ? ' · ' + i.note : ''), noDate: true, done: false, hold: i.hold || '', memo: i.memo || '' };
     (o.kind === 'in' ? r.recvNoDate : r.needDate).push(o);
   }
   // 외상으로 산 비용 (계산서 없이 핸드폰에서 "아직 안 냄"으로 적은 것) → 지급일 확인 필요
