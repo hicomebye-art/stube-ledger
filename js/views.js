@@ -11,7 +11,7 @@ const jobsAddDate = () => jui.add.date || todayStr();
 import { costModel, dupCosts, costUsing } from './jobs.js';
 import { taxSection, taxMobile, extendTaxUI } from './tax-ui.js';
 import { taxStates } from './tax.js';
-import { payView, closeView, extendPayUI } from './payroll-ui.js';
+import { payView, closeView, extendPayUI, albaSummary } from './payroll-ui.js';
 import { closeOf, isClosedDate, deviceName } from './payroll.js';
 import { partnersView, extendPartnerUI } from './partners-ui.js';
 
@@ -591,6 +591,7 @@ VIEWS.plan = M => {
     <div class="mc"><div class="l">${days === 365 ? '1년' : days === 90 ? '3개월' : '1개월'} 뒤 예상</div><div class="v">${won(p.end)}</div></div>
     <div class="mc ${(minBal && p.min.bal < minBal) || p.min.bal < 0 ? 'bad' : ''}"><div class="l">가장 낮은 날</div><div class="v">${won(p.min.bal)}</div><div class="s">${fmtMD(p.min.date)}</div></div>
   </div>
+  ${cashflowCard(false)}
   <section class="card">${chartSvg(p, minBal)}
     ${minBal && p.min.bal < minBal ? `<div class="errline">${fmtMD(p.min.date)}에 최소 유지금액보다 ${won(minBal - p.min.bal)}원 부족할 것으로 예상됩니다. 입금 일정을 당기거나 지출을 미뤄야 합니다.</div>` : ''}
     <div class="hint">고정 지출은 매달 자동으로 들어갑니다. 부가세는 홈택스 계산서 기준 예상액입니다. 미수금은 아래에서 "계획에 넣기"를 해야 반영됩니다.
@@ -800,6 +801,9 @@ function mobile(route, M) {
     <div class="row2"><a class="mbtn" href="#m-add" data-act="mAdd" data-m="new">+ 지출·증빙 기록</a><a class="mbtn ghost" href="#m-add" data-act="mAdd" data-m="attach">📎 증빙만 붙이기</a></div>
     <h2 class="msect">오늘 할 일 <span class="muted s">(받을 돈은 체크하면 입금 확인)</span></h2>
     ${todayPanel(M, true)}
+    ${vendorDueCard(M)}
+    ${albaCard(M)}
+    ${cashflowCard(true)}
     ${taxMobile(M)}
     ${(() => { const T = todayStr(), cur = ymOf(T), prev = addMonths(cur, -1); return `<section class="mcard"><h2>월 마감</h2>${[prev, cur].map(m => { const c = closeOf(m); return `<div class="kv"><span>${fmtYM(m)}</span><b>${c ? `<span class="tag green">마감됨 ${esc(c.at.slice(5, 16))} · ${esc(c.by)}</span>` : '<span class="tag gray">마감 전</span>'}</b></div>`; }).join('')}</section>`; })()}
     <section class="mcard">
@@ -811,6 +815,69 @@ function mobile(route, M) {
     <a class="mlink" href="#home">PC 화면 (전체 메뉴)</a>
     <div class="muted s" style="text-align:center;margin:8px 0">앱 버전 ${BUILD}</div>
   </div>`;
+}
+
+// 거래처별 남은 지급: 송금 보류가 아닌 매입 계산서 잔액 + 거래처에 묶인 예정(계산서 없이 적은 잔금 등). 보류는 따로.
+export function vendorDue(M) {
+  const by = new Map();
+  const at = (biz, name) => { if (!by.has(biz)) by.set(biz, { biz, name, due: 0, hold: 0, holdWhy: '', plans: [] }); return by.get(biz); };
+  for (const i of M.inv.list) {
+    const s = M.inv.st[i.id];
+    if (i.kind !== 'purchase' || !(s.remain > 0)) continue;
+    const v = at(i.biz, i.name);
+    if (i.hold) { v.hold += s.remain; v.holdWhy = i.hold; } else v.due += s.remain;
+  }
+  for (const p of live('plans')) {
+    if (!p.biz || p.kind === 'in' || p.done || p.skipped || p.invoiceId) continue;
+    const rest = Math.max(0, p.amount - Number(p.partPaid || 0));
+    if (!rest) continue;
+    const v = at(p.biz, p.vendorName || p.title); v.due += rest; v.plans.push({ ...p, rest });
+    // 보류 계산서 중 한 장을 이 예정이 대신함 (예: 승인번호 구분 전 구매 잔금) → 보류 금액에서 뺌
+    if (Number(p.coversHold) > 0) v.hold = Math.max(0, v.hold - Number(p.coversHold));
+  }
+  return [...by.values()].filter(v => v.due || v.hold).sort((a, b) => b.due - a.due || b.hold - a.hold);
+}
+function vendorDueCard(M) {
+  const list = vendorDue(M);
+  if (!list.length) return '';
+  const sum = list.reduce((s, v) => s + v.due, 0), hold = list.reduce((s, v) => s + v.hold, 0);
+  return `<section class="mcard"><div class="row-h"><h2>거래처에 남은 지급</h2><b class="out">${won(sum)}원</b></div>
+    ${list.map(v => `<div class="kv"><span>${esc(v.name)}${v.plans.map(p => `<div class="muted s">${esc(p.title)}${p.date ? ` · ${fmtMD(p.date)}` : ' · 날짜 미정'}${p.memo ? ` · ${esc(p.memo)}` : ''}</div>`).join('')}${v.hold ? `<div class="s"><span class="tag red">송금 보류 ${won(v.hold)}</span></div>` : ''}</span><b>${v.due ? won(v.due) : '-'}</b></div>`).join('')}
+    <div class="hint">송금 보류 ${won(hold)}원은 합계에 넣지 않았습니다. 송금하지 않습니다 — 보낸 뒤 통장 자료가 들어오면 맞춰집니다.</div></section>`;
+}
+function albaCard(M) {
+  const all = albaSummary(M);
+  if (!all.length) return '';
+  const n = all.reduce((s, a) => s + a.paid.length, 0), net = all.reduce((s, a) => s + a.net, 0), days = all.reduce((s, a) => s + a.days.length, 0);
+  const bank = all.reduce((s, a) => s + a.bankN, 0), user = all.reduce((s, a) => s + a.userN, 0), need = all.reduce((s, a) => s + a.needN, 0);
+  return `<section class="mcard"><div class="row-h"><h2>아르바이트 지급</h2><b>${won(net)}원</b></div>
+    ${all.map(a => `<div class="kv"><span>${esc(a.e.name)} <span class="muted s">출근 ${a.days.length}일 · 지급 ${a.paid.length}회</span></span><b>${won(a.net)}</b></div>`).join('')}
+    <div class="kv"><span>합계 <span class="muted s">출근 ${days}일 · 지급 ${n}건</span></span><b>${won(net)}</b></div>
+    <div class="muted s">은행 거래 대조 ${bank}건 · 대표 확인 (은행 대조 전) ${user}건${need ? ` · <span class="red">세무사 추가 전달 필요 ${need}건</span>` : ''}</div></section>`;
+}
+// 자금흐름 파일 (작성 시점 고정값): 날짜별 예상 잔액과 수금 지연 때 부족액. 장부 예정과 따로 보여줌 (두 번 잡지 않음)
+function cashflowCard(compact) {
+  const cf = live('cashflows').sort((a, b) => (a.made < b.made ? 1 : -1))[0];
+  if (!cf) return '';
+  const T = todayStr();
+  const sc = cf.cols.slice(3).map((label, k) => {
+    const c = 3 + k; let min = null, minD = '', neg = '';
+    for (const r of cf.rows) { const v = r[c]; if (v == null) continue; if (min == null || v < min) { min = v; minD = r[0]; } if (v < 0 && !neg) neg = r[0]; }
+    return { label, min, minD, neg, short: min < 0 ? -min : 0, note: (cf.foot || [])[k] || '' };
+  });
+  const head = `<div class="row-h"><h2>자금흐름 (${fmtMD(cf.made)} 작성 파일)</h2><span class="muted s">${esc(cf.range || '')}</span></div>`;
+  const scRows = sc.map(x => `<div class="kv"><span>${esc(x.label)}${x.note && !compact ? `<div class="muted s">${esc(x.note)}</div>` : ''}</span><b class="${x.short ? 'red' : ''}">${x.short ? `부족 ${won(x.short)}<div class="muted s">${fmtMD(x.neg)}부터 · 최저 ${fmtMD(x.minD)}</div>` : `최저 ${won(x.min)}<div class="muted s">${fmtMD(x.minD)}</div>`}</b></div>`).join('');
+  const hint = `<div class="hint">작성 시점의 고정 계산값입니다 (수금·지출 가정 포함, 확정 아님). 장부의 예정 항목과 따로 보여주며, 실제 입출금은 장부에서 맞춥니다.</div>`;
+  if (compact) {
+    const next = cf.rows.filter(r => r[0] >= T).slice(0, 10);
+    return `<section class="mcard">${head}${scRows}
+      <details><summary class="muted">날짜별 기본 잔액 (다음 10일)</summary>${next.map(r => `<div class="kv"><span>${fmtMD(r[0])}${r[1] ? ` <span class="in s">+${won(r[1])}</span>` : ''}${r[2] ? ` <span class="out s">-${won(r[2])}</span>` : ''}</span><b class="${r[3] < 0 ? 'red' : ''}">${won(r[3])}</b></div>`).join('')}</details>${hint}</section>`;
+  }
+  const cell = v => (v == null ? '' : `<span class="${v < 0 ? 'red' : ''}">${won(v)}</span>`);
+  return `<section class="card">${head}<div class="grid5">${sc.map(x => `<div class="mc ${x.short ? 'bad' : ''}"><div class="l">${esc(x.label)}</div><div class="v">${x.short ? '부족 ' + won(x.short) : won(x.min)}</div><div class="s">${x.short ? `${fmtMD(x.neg)}부터 부족 · 최저 ${fmtMD(x.minD)}` : `최저 ${fmtMD(x.minD)}`}</div></div>`).join('')}</div>
+    <details><summary>날짜별 예상 잔액 표 (${cf.rows.length}일)</summary><table class="tbl"><thead><tr>${cf.cols.map((c, k) => `<th class="${k ? 'r' : ''}">${esc(c)}</th>`).join('')}</tr></thead><tbody>
+    ${cf.rows.map(r => `<tr class="${r[0] === T ? 'on' : ''}"><td class="nowrap">${fmtMD(r[0])}</td>${r.slice(1).map(v => `<td class="r">${cell(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    ${(cf.notes || []).map(([k, v]) => `<div class="hint"><b>${esc(k)}</b> ${esc(v)}</div>`).join('')}</details>${hint}</section>`;
 }
 
 function mobileAdd(M) {
