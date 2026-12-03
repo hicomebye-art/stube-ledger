@@ -5,6 +5,7 @@ import { esc, won, todayStr, addDays, dayDiff, uid, nowTs, parseWonInput, ymOf, 
 import { parseFile } from './parsers.js';
 import { commitImport, previewCounts, BANK_TO_ACCT } from './importer.js';
 import * as drive from './drive.js';
+import { cashRisk } from './cash-risk.js';
 import { SANDBOX, NS, BUILD } from './env.js';
 import { extendUI, costAddView, jobsView, jui } from './jobs-ui.js';
 const jobsAddDate = () => jui.add.date || todayStr();
@@ -261,6 +262,47 @@ function todayPanel(M, compact) {
     ${d.recvNoDate.length ? dpBlock(M, '수금일 확인 필요', d.recvNoDate, null, { compact: C, limit: C ? 5 : 10, note: '계산서는 발행했는데 받을 날짜가 정해지지 않은 돈입니다. <a href="#plan">자금 계획</a>에서 날짜를 정하세요.' }) : ''}`;
 }
 
+// Read-only: same normalized bank/plan data as the existing planning view.
+function cashRiskCard(M, compact, detail = false) {
+  const s = S(), from = todayStr(), to = addDays(from, 30);
+  const balances = M.accounts.map(a => M.balances[a.id]?.lastDate).filter(Boolean);
+  const surface = compact ? 'mcard' : 'card';
+  if (!balances.length) return `<section class="${surface} cash-alert" aria-label="자금 위험 알림"><h2>자금 위험 · 3일 전 알림</h2><p>자료 미완성: 통장 잔액 자료를 먼저 넣어주세요.</p></section>`;
+  const plan = dayPlan(s, M, from, to);
+  const events = [...plan.direct, ...plan.auto, ...plan.inConf, ...plan.inExp];
+  const f = cashRisk(from, M.totalEst, events);
+  const risk = f.risk;
+  const basis = balances.sort()[0];
+  const unconfirmedOut = plan.needDate.filter(o => !o.hold);
+  const salaryGap = [...new Set([ymOf(from), ymOf(to)])].some(ym => {
+    const payday = ym + '-16';
+    return payday >= from && payday <= to && !events.some(o => o.kind === 'out' &&
+      o.date?.startsWith(ym) && (o.cat === 'salary' || /급여|월급/.test(o.title || '')));
+  });
+  const thin = salaryGap || unconfirmedOut.length || !events.some(o => o.kind === 'out' && !o.done && o.date >= from) || dayDiff(basis, from) > 3;
+  const dataLabel = thin ? '자료 미완성 · ' : '';
+  const status = risk
+    ? (risk.n <= 3 ? (risk.severity === 'risk' ? '위험' : '주의') : '미리보기')
+    : (thin ? '판단 보류' : '등록된 일정에 부족 없음');
+  const day = risk ? (risk.n === 0 ? '오늘' : `D-${risk.n}`) : '';
+  const headline = risk ? `${fmtMD(risk.date)} · ${won(risk.short)}원 부족 예상` : status;
+  const check = risk?.check.map(e => `${esc(e.title || '예정 수금')} ${won(e.amount)}원`).join(' · ');
+  const advice = risk ? (check ? `먼저 확인할 입금: ${check}` : '먼저 확인: 결제일 조정이나 가용 잔액 확보가 필요합니다.') : '';
+  const details = detail ? `<details class="cash-dates"><summary>30일 날짜별 예상 잔액</summary>
+    <div class="cash-table-wrap"><table class="tbl"><thead><tr><th>날짜</th><th class="r">예정 입금</th><th class="r">예정 출금</th><th class="r">낮은 잔액</th><th class="r">예정대로 마감</th></tr></thead>
+    <tbody>${f.rows.map(r => `<tr><td>${fmtMD(r.date)}</td><td class="r">${won(r.confirmed + r.estimated)}</td><td class="r">${won(r.out)}</td><td class="r ${r.low < 0 ? 'red' : ''}">${won(r.low)}</td><td class="r">${won(r.scheduled)}</td></tr>`).join('')}</tbody></table></div></details>` : '';
+  return `<section class="${surface} cash-alert ${risk && risk.n <= 3 ? risk.severity : ''}" aria-label="자금 위험 알림">
+    <div class="row-h"><h2>자금 위험 · 3일 전 알림</h2><b>${day ? `${day} · ${status}` : ''}</b></div>
+    <p class="cash-headline">${headline}</p>
+    ${advice ? `<p>${advice}</p>` : ''}
+    ${risk ? '<p>급여·세금을 먼저 확보하고, 입금 확인 후 조정 가능한 매입처 결제를 진행하세요.</p>' : ''}
+    <div class="kv"><span>지금 잔액 (추정)</span><b>${won(M.totalEst)}원</b></div>
+    <div class="kv"><span>30일 기준 오늘 추가 지출 여유</span><b>${thin ? '판단 보류' : won(f.safe) + '원'}</b></div>
+    <p class="muted s">${dataLabel}통장별 최신 자료 중 가장 오래된 기준 ${fmtMD(basis)}${unconfirmedOut.length ? ` · 지급일 미정 ${unconfirmedOut.length}건 제외` : ''}${salaryGap ? ' · 급여 계획 미확인' : ''}. 보수적 잔액은 예상 수금을 빼고 당일 출금 후 확정 수금 순으로 계산합니다.</p>
+    ${details || '<a href="#plan">자금 계획 자세히 보기</a>'}
+  </section>`;
+}
+
 // ───────── 홈 ─────────
 VIEWS.home = M => {
   const s = S();
@@ -287,6 +329,7 @@ VIEWS.home = M => {
   const warn = minBal && p.min.bal < minBal ? `<div class="errline">${fmtMD(p.min.date)}에 잔액이 최소 유지금액보다 ${won(minBal - p.min.bal)}원 부족할 것으로 예상됩니다.</div>` : '';
   return `
   <h1>오늘 할 일</h1>
+  ${cashRiskCard(M, false)}
   ${todayPanel(M, false)}
   <h2 class="sect">통장 잔액</h2>
   <div class="grid5">${accs}<div class="mc total"><div class="l">합계</div><div class="v">${won(M.totalEst)}</div><div class="s">핸드폰 기록 반영</div></div></div>
@@ -579,6 +622,7 @@ VIEWS.plan = M => {
   const today = todayStr();
   return `
   <h1>자금 계획</h1>
+  ${cashRiskCard(M, false, true)}
   <div class="filters">
     ${[[30, '1개월'], [90, '3개월'], [365, '1년']].map(([d, l]) => `<button class="${d === days ? 'primary' : ''}" data-act="planDays" data-d="${d}">${l}</button>`).join('')}
     <label class="inl">최소 유지금액 <input type="text" inputmode="numeric" id="minbal" value="${minBal ? won(minBal) : ''}" placeholder="0" data-chg="minBal"></label>
@@ -798,6 +842,7 @@ function mobile(route, M) {
   ui.occ.clear();
   const open = M.review.filter(x => !x.dismissed).length;
   return `<div class="m">${head}
+    ${cashRiskCard(M, true, true)}
     <div class="row2"><a class="mbtn" href="#m-add" data-act="mAdd" data-m="new">+ 지출·증빙 기록</a><a class="mbtn ghost" href="#m-add" data-act="mAdd" data-m="attach">📎 증빙만 붙이기</a></div>
     <h2 class="msect">오늘 할 일 <span class="muted s">(받을 돈은 체크하면 입금 확인)</span></h2>
     ${todayPanel(M, true)}

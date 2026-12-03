@@ -4,6 +4,7 @@ import { render, renderSync, initUI, debug } from './views.js';
 import { parseFile } from './parsers.js';
 import { commitImport } from './importer.js';
 import { flushQueue } from './evidence.js';
+import { todayStr } from './util.js';
 
 store.state = loadLocal();
 initUI();
@@ -22,6 +23,17 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 
 render();
 drive.init();
+let shownDay = todayStr();
+const updateDay = () => {
+  const d = todayStr();
+  const el = document.activeElement;
+  if (d === shownDay || document.visibilityState !== 'visible' ||
+      (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+  shownDay = d;
+  render();
+};
+document.addEventListener('visibilitychange', updateDay);
+setInterval(updateDay, 60000);
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   const hadController = !!navigator.serviceWorker.controller;

@@ -246,3 +246,17 @@ tr.done td { color: var(--muted); }
 .tbl input.w8 { width: 120px; min-width: 0; }
 .tbl input.w12, input.w12 { width: 170px; min-width: 0; }
 .acctbox { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 4px; }
+
+/* Read-only cash risk, shared by desktop and the installed mobile web app. */
+.cash-alert { border: 1px solid #cbd9d2; margin-bottom: 12px; }
+.cash-alert.watch { border-color: #d89a42; background: #fff7e7; }
+.cash-alert.risk { border-color: #d95851; background: #fff1ef; }
+.cash-alert h2 { margin: 0; }
+.cash-alert p { margin: 6px 0; overflow-wrap: anywhere; }
+.cash-alert .cash-headline { font-size: 1.22rem; font-weight: 800; }
+.cash-alert.risk .cash-headline { color: #9f2525; }
+.cash-alert.watch .cash-headline { color: #784905; }
+.cash-alert .row-h { gap: 8px; flex-wrap: wrap; }
+.cash-alert .cash-dates { margin-top: 10px; }
+.cash-table-wrap { overflow-x: auto; }
+.cash-table-wrap td, .cash-table-wrap th { white-space: nowrap; }
