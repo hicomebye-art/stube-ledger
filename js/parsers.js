@@ -1,6 +1,6 @@
 // 엑셀 읽기: 은행 거래내역(수협·농협·기타)과 홈택스 전자세금계산서 목록
 // 칸 위치가 아니라 "칸 이름"으로 찾기 때문에 은행이 칸 순서를 바꿔도 대부분 읽힙니다.
-import { toInt, parseDateTime } from './util.js';
+import { toInt, parseDateTime, todayStr } from './util.js';
 
 const txt = v => String(v ?? '').trim();
 const key = v => txt(v).replace(/\s+/g, '');
@@ -20,7 +20,107 @@ export function parseFile(buf, fileName) {
     const r = detectAndParse(rows, fileName);
     if (r) return r;
   }
-  return { error: '은행 거래내역이나 홈택스 세금계산서 형식을 찾지 못했습니다.' };
+  const ex = parseExpenseBook(wb, fileName);
+  if (ex) return ex;
+  return { error: '은행 거래내역, 홈택스 세금계산서, 지출예상내역서 형식을 찾지 못했습니다.' };
+}
+
+// ───────── 지출예상내역서 (날짜 | 내용 | 입금액 | 출금액 | 비고) ─────────
+// 시트가 날짜별로 여러 개 쌓여 있으면 시트 이름의 날짜가 가장 늦은 것을 씁니다 (예: "12월 2일", "6월지출계획서0612").
+// 비고 칸(계좌번호)은 읽지 않습니다. "자동이체" 여부만 봅니다.
+function sheetDate(name, today) {
+  const n = String(name).replace(/\(.*?\)/g, '');
+  let m = n.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/), mo, d;
+  if (m) { mo = +m[1]; d = +m[2]; }
+  else if ((m = n.match(/(\d{2})(\d{2})\s*$/))) { mo = +m[1]; d = +m[2]; }
+  else if ((m = n.match(/(\d{1,2})\s*월/))) { mo = +m[1]; d = 1; }
+  if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return '';
+  const ty = +today.slice(0, 4), tm = +today.slice(5, 7);
+  const y = mo > tm + 1 ? ty - 1 : ty;
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function expenseHeader(rows) {
+  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    const ks = (rows[i] || []).map(key);
+    const dateI = ks.findIndex(k => /^(날짜|일자|지급일|예정일)$/.test(k));
+    const titleI = ks.findIndex(k => /^(내용|항목|적요)$/.test(k));
+    const inI = ks.findIndex(k => /^입금/.test(k));
+    const outI = ks.findIndex(k => /^출금/.test(k));
+    if (dateI >= 0 && titleI >= 0 && inI >= 0 && outI >= 0) return { i, dateI, titleI, inI, outI, noteI: ks.findIndex(k => /^비고/.test(k)) };
+  }
+  return null;
+}
+
+export function parseExpenseBook(wb, fileName, wantSheet = '') {
+  const today = todayStr();
+  const cands = [];
+  for (const sn of wb.SheetNames) {
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '', blankrows: true });
+    const h = expenseHeader(rows);
+    if (h) cands.push({ name: sn, made: sheetDate(sn, today), rows, h });
+  }
+  if (!cands.length) return null;
+  cands.sort((a, b) => (a.made < b.made ? 1 : a.made > b.made ? -1 : 0));
+  const c = cands.find(x => x.name === wantSheet) || cands[0];
+  const res = parseExpenseSheet(c.rows, c.h, c.made || today);
+  return { type: 'expense', file: fileName, sheet: c.name.trim(), made: c.made, sheets: cands.map(x => ({ name: x.name, made: x.made })), wb, ...res };
+}
+
+function expDate(v, made) {
+  if (typeof v === 'number') { const p = parseDateTime(v); return p ? p.date : ''; }
+  const m = txt(v).match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일?/);
+  if (!m) return '';
+  const mo = +m[1], d = +m[2];
+  if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return '';
+  const my = +made.slice(0, 4), mm = +made.slice(5, 7);
+  const y = mo < mm - 6 ? my + 1 : mo > mm + 6 ? my - 1 : my;
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+const num = v => {
+  if (typeof v === 'number' && Number.isFinite(v)) return Math.round(v);
+  const s = txt(v).replace(/[,\s원]/g, '');
+  return /^-?\d+(\.\d+)?$/.test(s) ? Math.round(Number(s)) : 0;
+};
+const ACCT_LIKE = /\d{2,}-\d{2,}|\d{9,}/;
+
+function parseExpenseSheet(rows, h, made) {
+  const out = [], issues = [];
+  let cur = '', startBal = null, paidZone = false, paidN = 0, paidSum = 0, sumRow = null;
+  for (let r = h.i + 1; r < rows.length; r++) {
+    const row = rows[r] || [];
+    const title = txt(row[h.titleI]).replace(/-*>+/g, ' ').replace(/\s+/g, ' ').trim();
+    const dcell = row[h.dateI];
+    const inA = num(row[h.inI]), outA = num(row[h.outI]);
+    if (/^합계/.test(txt(dcell)) || /^합계/.test(title)) { sumRow = { in: inA, out: outA }; break; }
+    if (row.some(v => /^(입금|지급|송금)\s*완료$/.test(txt(v)))) { paidZone = true; continue; }
+    const d = expDate(dcell, made);
+    if (d) cur = d;
+    if (!title) continue;
+    if (/통장\s*잔액/.test(title)) { startBal = inA || outA || null; continue; }
+    if (inA || outA) paidZone = false;
+    const extra = row.map((v, k) => (k > h.outI && k !== h.noteI && typeof v === 'number' ? Math.round(v) : 0)).filter(Boolean);
+    if (!inA && !outA) {
+      if (paidZone) { paidN++; paidSum += extra[0] || 0; continue; }
+      issues.push({ row: r + 1, date: cur, title, why: extra.length ? `금액(${extra[0].toLocaleString('ko-KR')}원)이 입금·출금 칸 밖에 있어 넣지 않았습니다` : '금액이 비어 있어 넣지 않았습니다' });
+      continue;
+    }
+    if (!cur) { issues.push({ row: r + 1, date: '', title, why: '날짜를 알 수 없어 넣지 않았습니다' }); continue; }
+    const noteCell = h.noteI >= 0 ? txt(row[h.noteI]) : '';
+    const auto = /자동\s*(이체|납부)/.test(noteCell) || /자동\s*(이체|납부)/.test(title);
+    const memoCell = h.noteI >= 0 ? row[h.noteI + 1] : '';
+    const memo = typeof memoCell === 'string' && !ACCT_LIKE.test(memoCell) ? txt(memoCell).replace(/\s+/g, ' ') : '';
+    const po = (title.match(/PO\s*#?\s*(\d{8,})/i) || [])[1] || '';
+    const base = { row: r + 1, date: cur, title, memo, po };
+    if (inA) out.push({ ...base, kind: 'in', amount: inA, conf: /견적|quotation|예상/i.test(title) ? 'expected' : 'confirmed' });
+    if (outA) {
+      const cat = /급여|주급|월급|상여/.test(title) ? 'salary' : /세$|소득세|부가가치세|부가세|지방세/.test(title) ? 'tax' : /보험|연금|임대료|관리비|인터넷|SKT|LGU|KT\b|기장료|주차비|주유비|카드/.test(title) ? 'fixed' : '';
+      out.push({ ...base, kind: 'out', amount: outA, pay: auto ? 'auto' : 'direct', cat });
+    }
+  }
+  const inSum = out.filter(x => x.kind === 'in').reduce((s, x) => s + x.amount, 0);
+  const outSum = out.filter(x => x.kind === 'out').reduce((s, x) => s + x.amount, 0);
+  return { rows: out, issues, startBal, paidN, paidSum, inSum, outSum, sumRow };
 }
 
 function detectAndParse(rows, fileName) {

@@ -422,8 +422,13 @@ export function occurrences(S, M, from, to) {
   const curYm = ymOf(from);
   const recOf = id => (id && S.recurring[id] && !S.recurring[id].deleted ? S.recurring[id] : null);
   let taxSt = null;
+  // 지출예상내역서에서 넣은 급여는 급여 화면에서 그 사람 급여를 확정하면 빠짐 (두 번 잡지 않음)
+  const payKeys = live('payruns').filter(r => r.status === 'confirmed' && r.payDate)
+    .map(r => ({ name: S.employees?.[r.empId]?.name || '', d: r.payDate, weekly: r.type === 'weekly' })).filter(k => k.name);
+  const bySalary = p => p.sheetKey && p.cat === 'salary' && !p.done && p.date &&
+    payKeys.some(k => p.title.includes(k.name) && (k.weekly ? Math.abs(dayDiff(k.d, p.date)) <= 3 : ymOf(k.d) === ymOf(p.date)));
   for (const p of live('plans')) {
-    if (p.skipped) continue;
+    if (p.skipped || bySalary(p)) continue;
     const r = recOf(p.recId);
     const kind = p.kind || 'out';
     const o = {
@@ -479,6 +484,18 @@ export function occurrences(S, M, from, to) {
     if (o.noDate) { if (!o.done) out.push(o); }
     else if (o.date >= from && o.date <= to) out.push(o);
     else if (o.date < from && !o.done) out.push({ ...o, overdue: true, chk: ps.k === 'unverified' ? 'unverified' : ps.k === 'unpaid' ? 'missing' : undefined });
+  }
+  // 지출예상내역서에서 넣은 항목은, 나중에 다른 자료(계산서 계획·세금 납부서·고정 지출 등)로 같은 건이 생기면 빠짐
+  // 같은 건: 같은 방향, 금액 ±1원, 날짜 ±7일 / 원천세는 같은 세목이 ±10일 안에 있으면
+  const isSheet = o => o.src === 'plan' && S.plans[o.planId]?.sheetKey;
+  const TAXW = /근로소득세|지방소득세/;
+  const others = out.filter(o => !isSheet(o) && o.date);
+  for (let k = out.length - 1; k >= 0; k--) {
+    const o = out[k];
+    if (!isSheet(o) || o.done || !o.date) continue;
+    const tw = (o.title.match(TAXW) || [])[0];
+    if (others.some(x => x.kind === o.kind && ((Math.abs(x.amount - o.amount) <= 1 && Math.abs(dayDiff(x.date, o.date)) <= 7) ||
+      (tw && x.title.includes(tw) && Math.abs(dayDiff(x.date, o.date)) <= 10)))) out.splice(k, 1);
   }
   for (const p of vatPeriods(S, M)) {
     if (p.est > 0 && p.due >= from && p.due <= to) out.push({ key: 'vat:' + p.key, src: 'vat', date: p.due, kind: 'out', amount: p.est, title: `부가세 ${p.label} (계산서 기준 예상)`, acct: '', cat: 'tax', personal: false, pay: 'direct', conf: '', bankName: '', done: false, doneBy: '', noDate: false, overdue: false });

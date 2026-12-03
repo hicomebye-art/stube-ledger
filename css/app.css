@@ -247,16 +247,25 @@ tr.done td { color: var(--muted); }
 .tbl input.w12, input.w12 { width: 170px; min-width: 0; }
 .acctbox { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 4px; }
 
-/* Read-only cash risk, shared by desktop and the installed mobile web app. */
-.cash-alert { border: 1px solid #cbd9d2; margin-bottom: 12px; }
-.cash-alert.watch { border-color: #d89a42; background: #fff7e7; }
-.cash-alert.risk { border-color: #d95851; background: #fff1ef; }
-.cash-alert h2 { margin: 0; }
-.cash-alert p { margin: 6px 0; overflow-wrap: anywhere; }
-.cash-alert .cash-headline { font-size: 1.22rem; font-weight: 800; }
-.cash-alert.risk .cash-headline { color: #9f2525; }
-.cash-alert.watch .cash-headline { color: #784905; }
-.cash-alert .row-h { gap: 8px; flex-wrap: wrap; }
-.cash-alert .cash-dates { margin-top: 10px; }
-.cash-table-wrap { overflow-x: auto; }
-.cash-table-wrap td, .cash-table-wrap th { white-space: nowrap; }
+/* 자금 예측 */
+.risk { border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; line-height: 1.55; }
+.risk .rh { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 15px; }
+.risk.bad { background: var(--red-bg); color: var(--red); }
+.risk.watch { background: var(--amber-bg); color: var(--amber); }
+.risk.ok { background: var(--green-bg); color: var(--green-t); }
+.fixline { background: var(--blue-bg); color: var(--blue); border-radius: 8px; padding: 8px 12px; margin: 8px 0; line-height: 1.55; }
+.scen { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; align-items: center; }
+.scen button.on { background: var(--green); border-color: var(--green); color: #fff; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; flex-shrink: 0; }
+.dot.ok { background: #2e9d6a; } .dot.low { background: #e0a020; } .dot.neg { background: var(--red); }
+.legend { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
+.legend .dot { margin-right: 2px; }
+.drow { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px solid var(--line); }
+.drow .d { width: 74px; flex-shrink: 0; } .drow .t { flex: 1; min-width: 0; } .drow b { flex-shrink: 0; }
+.drows { max-width: 560px; }
+.bigdays { margin: 4px 0 8px; }
+.bigdays .kv b { text-align: right; }
+.fc details { margin-top: 6px; }
+.fc .more { display: inline-block; margin-top: 8px; }
+.scroll { overflow-x: auto; }
+tr.off td { color: var(--muted); }
