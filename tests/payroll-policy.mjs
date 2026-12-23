@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { minimumWage, policy2027, serviceRate, serviceWithholding, monthlyFilingDue } from '../js/payroll-policy.js';
+assert.equal(minimumWage('2026-12').monthly40, 2156880);
+assert.equal(minimumWage('2027-01').monthly40, 2236300);
+assert.equal(policy2027.pensionTotal, 10);
+assert.equal(serviceWithholding(1000000, serviceRate('service', '2026-12-31')).total, 33000);
+assert.equal(serviceWithholding(1000000, serviceRate('service', '2027-01-01')).total, 22000);
+assert.equal(serviceWithholding(1000000, serviceRate('service-exception', '2027-01-01')).total, 33000);
+assert.equal(serviceRate('3.3', '2027-01-01'), null);
+assert.equal(serviceRate('service', ''), null);
+assert.equal(serviceWithholding(123456, 2).total, 2700);
+assert.equal(monthlyFilingDue('2026-12'), '');
+assert.equal(monthlyFilingDue('2027-01'), '2027-02-28');
+assert.equal(monthlyFilingDue('2027-12'), '2028-01-31');
+console.log('Payroll policy tests passed');

@@ -11,6 +11,7 @@ import {
 } from './payroll.js';
 import { render, toast } from './views.js';
 import { NS } from './env.js';
+import { CUTOVER, minimumWage, policy2027, isServiceMode, serviceRate, monthlyFilingDue } from './payroll-policy.js';
 
 const S = () => store.state;
 const tag = (t, cls = '') => `<span class="tag ${cls}">${esc(t)}</span>`;
@@ -31,8 +32,20 @@ export function payView(M) {
     <div class="filters">${tabs.map(([k, l]) => `<button class="${pui.tab === k ? 'primary' : ''}" data-act="pyTab" data-k="${k}">${l}</button>`).join('')}
       ${pui.tab !== 'emps' && pui.tab !== 'alba' ? `<label class="inl">지급 월 <input type="month" value="${pui.ym}" data-chg="pyYm"></label>` : ''}
       ${closeOf(pui.ym) && pui.tab !== 'emps' ? tag(`${fmtYM(pui.ym)} 월 마감됨 — 수정 불가`, 'red') : ''}</div>
+    ${policyNotice(pui.ym)}
     ${body}
     ${pui.sel ? runDetail(M, pui.sel) : ''}`;
+}
+
+function policyNotice(payYm) {
+  const due = monthlyFilingDue(payYm), mw = minimumWage('2027-01'), r = policy2027;
+  return `<section class="card"><h2>2027년 급여·신고 변경사항 (1월 1일부터)</h2>
+    <div class="sumbar">최저시급 <b>${won(mw.hourly)}원</b> · 주 40시간(209시간) 월 최저급여 <b>${won(mw.monthly40)}원</b></div>
+    <div class="hint">국민연금 ${r.pensionTotal}% (각 5%) · 건강보험 ${r.healthTotal}% · 장기요양 건강보험료의 ${r.careOfHealth.toFixed(2)}% · 고용보험 실업급여분 ${r.unemploymentTotalProposed}% 예정(각 1%, 최종 시행 확인). 산재·사업주 추가 부담은 실제 고지서 기준.</div>
+    <div class="hint">해당 인적용역 원천징수는 2027년 지급일부터 2.2% 예정, 예외 대상은 3.3%. 직원 관리에서 세무 확인 후 구분 선택; 근로소득·일용근로·세금계산서 업체에 일괄 적용하지 않습니다.</div>
+    <div class="hint">근로소득 간이지급명세서 매월 제출${due ? ` · ${fmtYM(payYm)} 지급분 기준 다음 달 말일: ${due} (휴일 연장 및 신고 완료 여부 세무사 확인)` : ' · 2027년 1월 지급분부터'}. 미제출 0.25%, 1개월 내 지연 0.125% (한시적 특례 적용 여부 확인).</div>
+    <div class="hint">월급제는 세무사 임금대장 실지급액 기준. 기존 확정된 급여·송금·장부는 자동 변경하지 않습니다. 2027년 실제 적용 요율과 대상은 급여 확정 전에 세무사 확인.</div>
+  </section>`;
 }
 
 function statusOf(run, e) {
@@ -61,7 +74,7 @@ function m16Tab(M) {
       <td class="r">${amt ? won(amt.gross ?? amt.net) : (run?.gross != null ? `<span class="muted">${won(run.gross)}</span>` : '-')}</td>
       <td class="r">${amt && amt.deduction != null ? won(amt.deduction) : '-'}</td>
       <td class="r"><b>${amt ? won(amt.net) : '-'}</b>${run?.pending ? `<div class="hint">변경 자료: ${won(run.net)} → ${won(run.pending.net)} (차액 ${won(run.pending.net - run.net)})</div>` : ''}</td>
-      <td>${statusOf(run, e)}${issues.length ? `<div class="hint">${issues.map(esc).join('<br>')}</div>` : ''}</td>
+      <td>${statusOf(run, e)}${e.kind === 'ledger' && run?.attrYm >= '2027-01' && Number.isSafeInteger(run.gross) && run.gross < minimumWage(run.attrYm).monthly40 ? '<div class="hint">주 40시간 월 최저급여 미만 — 근로시간·산입임금 확인</div>' : ''}${issues.length ? `<div class="hint">${issues.map(esc).join('<br>')}</div>` : ''}</td>
       <td>${ps ? tag(ps.label, { bank: 'green', user: 'blue', part: 'amber', unpaid: 'red', unverified: 'gray', due: '' }[ps.k] || '') : ''}</td>
       <td class="act">${[
         e.kind === 'monthlyDaily' ? `<button class="sm" data-act="pyCal" data-emp="${e.id}" data-id="${id}">출근 기록 불러오기</button>` : '',
@@ -318,7 +331,7 @@ function empsTab() {
       <td><input type="text" class="w8" value="${esc(e.name)}" data-chg="pyEmp" data-id="${e.id}" data-f="name"><div class="muted s">${esc(e.id)}</div></td>
       <td><select data-chg="pyEmp" data-id="${e.id}" data-f="kind">${Object.entries(EMP_KIND).map(([k, l]) => `<option value="${k}" ${e.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
       <td>${e.kind === 'ledger' ? '<span class="muted">임금대장 금액 사용</span>' : `<input type="text" inputmode="numeric" class="w8 r" value="${e.rates?.weekday ? won(e.rates.weekday) : ''}" placeholder="평일" data-chg="pyRate" data-id="${e.id}" data-f="weekday"> / <input type="text" inputmode="numeric" class="w8 r" value="${e.rates?.weekend ? won(e.rates.weekend) : ''}" placeholder="토·일·휴일·야간" data-chg="pyRate" data-id="${e.id}" data-f="weekend">`}</td>
-      <td>${e.kind === 'ledger' ? '<span class="muted">임금대장 기준</span>' : `<select data-chg="pyDed" data-id="${e.id}"><option value="">선택</option><option value="none" ${e.deduct?.mode === 'none' ? 'selected' : ''}>공제 없음</option><option value="3.3" ${e.deduct?.mode === '3.3' ? 'selected' : ''}>3.3%</option><option value="fixed" ${e.deduct?.mode === 'fixed' ? 'selected' : ''}>정액 ${e.deduct?.mode === 'fixed' ? won(e.deduct.amount) + '원' : ''}</option></select>
+      <td>${e.kind === 'ledger' ? '<span class="muted">임금대장 기준</span>' : `<select data-chg="pyDed" data-id="${e.id}"><option value="">선택</option><option value="none" ${e.deduct?.mode === 'none' ? 'selected' : ''}>공제 없음</option><option value="3.3" ${e.deduct?.mode === '3.3' ? 'selected' : ''}>3.3% (2026년 기존)</option><option value="service" ${e.deduct?.mode === 'service' ? 'selected' : ''}>인적용역 (2026 3.3% / 2027 2.2% 대상 확인)</option><option value="service-exception" ${e.deduct?.mode === 'service-exception' ? 'selected' : ''}>인적용역 3.3% 유지 대상</option><option value="fixed" ${e.deduct?.mode === 'fixed' ? 'selected' : ''}>정액 ${e.deduct?.mode === 'fixed' ? won(e.deduct.amount) + '원' : ''}</option></select>
         <label class="chk"><input type="checkbox" data-chg="pyDedOk" data-id="${e.id}" ${e.deduct?.confirmed ? 'checked' : ''}> 확인함</label>`}</td>
       <td>${e.kind === 'ledger' ? '' : `<select data-chg="pyEmp" data-id="${e.id}" data-f="calId">${calOpts(e.calId, e.calName)}</select>${e.calId ? '' : '<div class="red s">캘린더를 골라야 출근 기록을 읽습니다</div>'}`}</td>
       <td><div class="acctbox">
@@ -400,7 +413,7 @@ export function sheetModel(run, e) {
     period: run.period ? `${run.period.from.replaceAll('-', '.').slice(0, 4)}년 ${Number(run.period.from.slice(5, 7))}월 ${Number(run.period.from.slice(8))}일 (${wdName(run.period.from)}) ~ ${Number(run.period.to.slice(5, 7))}월 ${Number(run.period.to.slice(8))}일 (${wdName(run.period.to)})` : '',
     rows: days.map(d => ({ date: `${Number(d.date.slice(5, 7))}월 ${Number(d.date.slice(8))}일`, wd: wdName(d.date), kind: d.kind === 'weekday' ? '평일 근무' : d.kind === 'custom' ? '별도 금액' : d.kind === 'half' ? '반일 근무' : d.kind === 'night' ? '야간 근무' : d.kind === 'holiday' ? '휴일 근무 (1.5배)' : `${wdName(d.date)}요일 근무 (1.5배)`, amount: d.amount, note: d.note || (d.kind === 'weekend' || d.kind === 'holiday' ? '휴일 1.5배 적용' : d.kind === 'night' ? '야간 단가 적용' : d.kind === 'half' ? '반일' : ''), special: d.kind !== 'weekday' })),
     days: days.length, gross: src.gross, deduction: src.deduction, net: src.net,
-    dedLabel: e.deduct?.mode === '3.3' ? '3.3% 공제' : e.deduct?.mode === 'fixed' ? '공제' : '공제',
+    dedLabel: (() => { const mode = ok ? run.deductMode : e.deduct?.mode; const rate = ok ? (run.deductRate ?? (mode === '3.3' ? 3 : null)) : serviceRate(mode, run.payDate); return rate === 3 ? '3.3% 공제' : rate === 2 ? '2.2% 공제' : '공제'; })(),
     basis, account: { bank: e.bank || '', holder: e.holder || '', last4: e.last4 || '' },
   };
 }
@@ -626,13 +639,14 @@ export function extendPayUI({ ACT, CHG }) {
       } else {
         const c = calcDaily(e, run);
         if (c.issues.length) { toast('확인 필요: ' + c.issues.join(', ')); return; }
-        patch('payruns', run.id, { status: 'confirmed', confirmedAt: nowTs(), gross: c.gross, deduction: c.deduction, net: c.net, deductMode: e.deduct.mode, days: c.lines, rates: { ...e.rates } });
+        patch('payruns', run.id, { status: 'confirmed', confirmedAt: nowTs(), gross: c.gross, deduction: c.deduction, net: c.net, deductMode: e.deduct.mode, deductRate: serviceRate(e.deduct.mode, run.payDate), days: c.lines, rates: { ...e.rates } });
       }
       commit('pay'); toast('급여를 확정했습니다. 지급 예정 합계에 들어갑니다');
     },
     pyPendApply: el => {
       const run = runOf(el.dataset.id); if (closedBlock(run.payDate || run.payYm)) return;
       const p = run.pending, e = empById(run.empId);
+      if (!p || !Number.isSafeInteger(p.net) || p.net <= 0) { toast('변경 자료의 금액·공제 방식을 먼저 확인하세요'); return; }
       const ps = payState(model(), run, e);
       if (!confirm(`변경 반영: ${won(run.net)} → ${won(p.net)} (차액 ${won(p.net - run.net)})${ps.paid ? `\n이미 지급한 ${won(ps.paid)}원은 그대로 두고 남은 금액만 바뀝니다.` : ''}`)) return;
       patch('payruns', run.id, { net: p.net, gross: p.gross, deduction: p.deduction, days: p.days ? calcDaily(e, { ...run, days: p.days, daysChecked: true }).lines : run.days, src: p.src || run.src, pending: null, revisions: [...(run.revisions || []), { at: nowTs(), before: run.net, after: p.net, reason: p.reason || '' }] });
@@ -645,6 +659,7 @@ export function extendPayUI({ ACT, CHG }) {
       const d = prompt(`${e.name} ${fmtYM(pui.ym)} 지급일 (이번 달만 바뀝니다)`, cur); if (!d) return;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { toast('2026-11-16 처럼 넣어주세요'); return; }
       if (closedBlock(cur) || closedBlock(d)) return;
+      if (run?.status === 'confirmed' && e.kind !== 'ledger' && isServiceMode(run.deductMode || e.deduct?.mode) && (cur >= CUTOVER) !== (d >= CUTOVER)) { toast('확정된 인적용역의 지급연도 변경은 세무사와 공제 재확인 후 처리하세요'); return; }
       if (run) patch('payruns', id, { payDate: d, payDateChanged: d !== `${pui.ym}-16` });
       else put('payruns', { id, empId: e.id, type: 'monthly', payYm: pui.ym, payDate: d, payDateChanged: d !== `${pui.ym}-16`, status: 'waiting', period: e.kind === 'monthlyDaily' ? monthlyPeriod(pui.ym) : null, days: [] });
       commit('pay');
@@ -738,6 +753,7 @@ export function extendPayUI({ ACT, CHG }) {
       const e = empById(el.dataset.emp), id = el.dataset.id, run = runOf(id), d = el.value;
       if (dow(d) !== 0 && dow(d) !== 6) return; // 월요일 등은 선택 불가
       if (closedBlock(d) || (run?.payDate && closedBlock(run.payDate))) { render(); return; }
+      if (run?.status === 'confirmed' && isServiceMode(run.deductMode || e.deduct?.mode) && ((run.payDate || '') >= CUTOVER) !== (d >= CUTOVER)) { toast('확정된 인적용역의 지급연도 변경은 세무사와 공제 재확인 후 처리하세요'); render(); return; }
       if (run) patch('payruns', id, { payDate: d });
       else put('payruns', { id, empId: e.id, type: 'weekly', weekOf: el.dataset.mon, payDate: d, status: 'waiting', period: (({ from, to }) => ({ from, to }))(weekDays(el.dataset.mon)), days: [] });
       commit('pay');

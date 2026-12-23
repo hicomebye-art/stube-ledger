@@ -8,6 +8,7 @@
 import { store, live, put, patch } from './store.js';
 import { todayStr, addDays, dayDiff, ymOf, addMonths, normName, uid, nowTs } from './util.js';
 import { covered } from './engine.js';
+import { isServiceMode, serviceRate, serviceWithholding } from './payroll-policy.js';
 
 export const EMP_KIND = { ledger: '임금대장 (월급)', monthlyDaily: '출근 기록 × 일당 (월 정산)', weekly: '출근 기록 × 일당 (주급)' };
 // 두 번째 일당(토·일·휴일·야간)은 토·일·휴일 근무와 야간 근무에 씀
@@ -85,9 +86,12 @@ export function deduct33(gross) {
   const local = Math.floor(tax / 100) * 10;          // 소득세 × 10%, 10원 미만 버림
   return { tax, local, total: tax + local };
 }
-export function deductionOf(e, gross) {
+export function deductionOf(e, gross, payDate) {
   const d = e.deduct || {};
-  if (d.mode === '3.3') return deduct33(gross).total;
+  if (isServiceMode(d.mode)) {
+    const rate = serviceRate(d.mode, payDate);
+    return rate == null ? null : serviceWithholding(gross, rate)?.total ?? null;
+  }
   if (d.mode === 'fixed') return Number.isSafeInteger(d.amount) ? d.amount : null;
   if (d.mode === 'none') return 0;
   return null;
@@ -105,7 +109,9 @@ export function calcDaily(e, run) {
   if (!e.rates || !(e.rates.weekday > 0)) issues.push('평일 일당이 설정되지 않음');
   if (days.some(d => d.kind === 'weekend' || d.kind === 'holiday' || d.kind === 'night') && !(e.rates?.weekend > 0)) issues.push('토·일·휴일·야간 일당이 설정되지 않음');
   if (!e.deduct?.confirmed) issues.push('공제 방식을 확인하지 않음 (직원 관리에서 확인)');
-  const deduction = issues.length ? null : deductionOf(e, gross);
+  if (isServiceMode(e.deduct?.mode) && !run.payDate) issues.push('인적용역 원천징수는 실제 지급일이 필요합니다');
+  if (e.deduct?.mode === '3.3' && run.payDate >= '2027-01-01') issues.push('2027년 인적용역 2.2% 적용 대상 또는 3.3% 유지 대상인지 직원 관리에서 다시 확인');
+  const deduction = issues.length ? null : deductionOf(e, gross, run.payDate);
   if (deduction == null && !issues.length) issues.push('공제액을 알 수 없음');
   const uniq = [...new Set(issues)];
   return { lines, gross: uniq.length ? (lines.every(l => l.amount != null) ? gross : null) : gross, deduction, net: uniq.length ? null : gross - deduction, issues: uniq };
